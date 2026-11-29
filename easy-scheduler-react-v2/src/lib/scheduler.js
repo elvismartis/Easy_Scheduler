@@ -5,17 +5,21 @@ export const DAYS = [
 
 export const DEFAULT_CONFIG = {
   activeDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-  start: '00:00',
-  end: '23:59',
+  start: '08:00',
+  end: '17:00',
   interval: 60,
   breaks: []
 };
 
 // Convert HH:MM into minutes after midnight.
 export const minutes = (value) => {
-  if (typeof value !== 'string' || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+  ) {
     throw new Error(`Invalid time: ${value}`);
   }
+
   const [hours, mins] = value.split(':').map(Number);
   return hours * 60 + mins;
 };
@@ -36,6 +40,9 @@ export const display = (value) => {
 
 // Split the timetable into normal slots and exact break segments.
 // Break durations are user-defined; they do not need to match the slot interval.
+
+// Split the timetable into normal sessions and exact break segments.
+// The session interval restarts from the end of every break.
 export const slotsFor = (config) => {
   const start = minutes(config.start);
   const end = minutes(config.end);
@@ -44,44 +51,90 @@ export const slotsFor = (config) => {
   if (!Number.isInteger(step) || step <= 0) {
     throw new Error('Slot interval must be a positive integer.');
   }
+
   if (end <= start) {
     throw new Error('End time must be later than start time.');
   }
 
-  const breaks = (config.breaks || []).map((item) => {
-    const from = minutes(item.start);
-    const to = minutes(item.end);
-    if (to <= from) throw new Error('Break end time must be later than its start time.');
-    if (from < start || to > end) throw new Error('Breaks must fall within the timetable start and end times.');
-    return { ...item, from, to };
-  });
+  // Validate and sort configured breaks.
+  const breaks = (config.breaks || [])
+    .map((item) => {
+      const from = minutes(item.start);
+      const to = minutes(item.end);
 
-  const boundaries = new Set([start, end]);
-  for (let current = start + step; current < end; current += step) boundaries.add(current);
-  breaks.forEach((item) => {
-    boundaries.add(item.from);
-    boundaries.add(item.to);
-  });
+      if (to <= from) {
+        throw new Error(
+          'Break end time must be later than its start time.'
+        );
+      }
 
-  const sorted = [...boundaries].sort((a, b) => a - b);
+      if (from < start || to > end) {
+        throw new Error(
+          'Breaks must fall within the timetable start and end times.'
+        );
+      }
+
+      return { ...item, from, to };
+    })
+    .sort((a, b) => a.from - b.from);
+
+  // Prevent overlapping breaks.
+  for (let i = 1; i < breaks.length; i += 1) {
+    if (breaks[i].from < breaks[i - 1].to) {
+      throw new Error('Configured breaks cannot overlap.');
+    }
+  }
+
   const slots = [];
 
-  for (let index = 0; index < sorted.length - 1; index += 1) {
-    const from = sorted[index];
-    const to = sorted[index + 1];
-    const breakItem = breaks.find((item) => from >= item.from && to <= item.to);
+  // Generate sessions within a continuous working period.
+  const addSessions = (segmentStart, segmentEnd) => {
+    let cursor = segmentStart;
+
+    while (cursor < segmentEnd) {
+      const next = Math.min(cursor + step, segmentEnd);
+
+      slots.push({
+        start: time(cursor),
+        end: time(next),
+        from: cursor,
+        to: next,
+        isBreak: false,
+        breakId: null,
+        breakLabel: ''
+      });
+
+      cursor = next;
+    }
+  };
+
+  let cursor = start;
+
+  // Generate sessions before and between breaks.
+  breaks.forEach((item) => {
+    addSessions(cursor, item.from);
+
+    // Insert the exact break period.
     slots.push({
-      start: time(from),
-      end: time(to),
-      from,
-      to,
-      isBreak: Boolean(breakItem),
-      breakId: breakItem?.id || null,
-      breakLabel: breakItem ? `${display(breakItem.start)} – ${display(breakItem.end)}` : ''
+      start: time(item.from),
+      end: time(item.to),
+      from: item.from,
+      to: item.to,
+      isBreak: true,
+      breakId: item.id || null,
+      breakLabel: `${display(item.start)} – ${display(item.end)}`
     });
-  }
+
+    // Restart the session interval after the break.
+    cursor = item.to;
+  });
+
+  // Generate the remaining sessions after the final break.
+  addSessions(cursor, end);
+
   return slots;
 };
+
 
 export const conflictsFor = (activities, activity, ignoreId) => {
   const start = minutes(activity.start);

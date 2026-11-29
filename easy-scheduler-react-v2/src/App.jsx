@@ -347,27 +347,36 @@ function App() {
     }
   };
 
-  const captureSchedule = async () => {
-    const html2canvas = (await import('html2canvas')).default;
-    const element = document.getElementById('schedule-capture');
-    if (!element) throw new Error('Schedule element not found.');
+const captureSchedule = async () => {
+  const html2canvas = (await import('html2canvas')).default;
+  const element = document.getElementById('schedule-capture');
 
-    element.classList.add('export-capture');
-    try {
-      return await html2canvas(element, {
-        scale: 2,
-        backgroundColor: '#ffffff',
-        useCORS: true,
-        logging: false,
-        width: element.scrollWidth,
-        height: element.scrollHeight,
-        windowWidth: Math.max(document.documentElement.clientWidth, element.scrollWidth),
-        windowHeight: Math.max(document.documentElement.clientHeight, element.scrollHeight)
-      });
-    } finally {
-      element.classList.remove('export-capture');
-    }
-  };
+  if (!element) {
+    throw new Error('Schedule element not found.');
+  }
+
+  element.classList.add('export-capture');
+
+  try {
+    const width = element.scrollWidth;
+    const height = element.scrollHeight;
+
+    console.log('Capture dimensions:', width, height);
+
+    return await html2canvas(element, {
+      scale: 1,
+      backgroundColor: '#ffffff',
+      useCORS: true,
+      logging: false,
+      width,
+      height,
+      windowWidth: Math.max(document.documentElement.clientWidth, width),
+      windowHeight: Math.max(document.documentElement.clientHeight, height)
+    });
+  } finally {
+    element.classList.remove('export-capture');
+  }
+};
 
   const exportPDF = async () => {
     try {
@@ -395,23 +404,35 @@ function App() {
       }
       pdf.save('Easy-Scheduler.pdf');
     } catch (error) {
-      console.error('PDF export failed:', error);
-      notify('Unable to export PDF.');
-    }
+  console.error('PDF export failed:', error);
+  notify(`PDF export failed: ${error.message || 'Unknown error'}`);
+}
   };
 
-  const exportPNG = async () => {
-    try {
-      const canvas = await captureSchedule();
-      const link = document.createElement('a');
-      link.download = 'Easy-Scheduler.png';
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-    } catch (error) {
-      console.error('PNG export failed:', error);
-      notify('Unable to export PNG.');
+const exportPNG = async () => {
+  try {
+    const canvas = await captureSchedule();
+
+    console.log("Canvas dimensions:", canvas.width, canvas.height);
+
+    const image = canvas.toDataURL("image/png");
+
+    console.log("PNG data prefix:", image.substring(0, 50));
+
+    if (!image.startsWith("data:image/png;base64,")) {
+      throw new Error("Canvas did not produce valid PNG data.");
     }
-  };
+
+    const link = document.createElement("a");
+    link.download = "Easy-Scheduler.png";
+    link.href = image;
+    link.click();
+
+  } catch (error) {
+    console.error("PNG export failed:", error);
+    notify(`PNG export failed: ${error.message}`);
+  }
+};
 
   const exportJSON = () => {
     const link = document.createElement('a');

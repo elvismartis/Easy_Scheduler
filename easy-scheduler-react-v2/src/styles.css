@@ -860,7 +860,12 @@ footer {
   font-size: 12px; font-weight: 750; text-align: center;
 }
 .break-row .time-col { background: #fff8e8 !important; color: #805500; }
-.export-capture { width: max-content !important; min-width: 100%; background: #fff !important; }
+.export-capture {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  background: #ffffff !important;
+}
 .export-capture .grid-scroll { overflow: visible !important; }
 .export-capture .schedule-grid { min-width: 1100px; }
 .export-capture .view-switch { display: none !important; }
@@ -874,4 +879,59 @@ footer {
 
 @media print {
   .break-card { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* Compatibility overrides for PDF and PNG export */
+.export-capture .activity-card {
+  background: #f1f5f9 !important;
+  border: 1px solid #dce3ec !important;
+  border-left: 4px solid #64748b !important;
+}
+
+.export-capture .schedule-grid .time-col {
+  position: static !important;
+  left: auto !important;
+  z-index: auto !important;
+}
+
+.export-capture .grid-scroll {
+  overflow: visible !important;
+}
+
+.export-capture .schedule-grid {
+  min-width: 1100px;
+}
+
+/* PDF and PNG export compatibility */
+.export-capture,
+.export-capture * {
+  color: #1f2937 !important;
+  border-color: #d1d5db !important;
+  outline-color: transparent !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+
+.export-capture {
+  background: #ffffff !important;
+}
+
+.export-capture .activity-card {
+  background: #f1f5f9 !important;
+  border: 1px solid #dce3ec !important;
+  border-left: 4px solid #64748b !important;
+}
+
+.export-capture .break-card {
+  background: #fef3c7 !important;
+}
+
+.export-capture .schedule-grid .time-col {
+  position: static !important;
+  left: auto !important;
+  z-index: auto !important;
+}
+
+.export-capture .grid-scroll {
+  overflow: visible !important;
 }
