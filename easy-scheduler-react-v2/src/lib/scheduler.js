@@ -1,50 +1,41 @@
-
 export const DAYS = [
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday',
-  'Sunday'
+  'Monday', 'Tuesday', 'Wednesday', 'Thursday',
+  'Friday', 'Saturday', 'Sunday'
 ];
 
 export const DEFAULT_CONFIG = {
   activeDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
   start: '00:00',
   end: '23:59',
-  interval: 30
+  interval: 60,
+  breaks: []
 };
 
-// Validate and convert HH:MM into minutes after midnight.
-export const minutes = (t) => {
-  if (typeof t !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) {
-    throw new Error(`Invalid time: ${t}`);
+// Convert HH:MM into minutes after midnight.
+export const minutes = (value) => {
+  if (typeof value !== 'string' || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(value)) {
+    throw new Error(`Invalid time: ${value}`);
   }
-
-  const [h, m] = t.split(':').map(Number);
-  return h * 60 + m;
+  const [hours, mins] = value.split(':').map(Number);
+  return hours * 60 + mins;
 };
 
 // Convert minutes after midnight into HH:MM.
-export const time = (m) => {
-  if (!Number.isInteger(m) || m < 0 || m >= 1440) {
-    throw new Error(`Invalid minute value: ${m}`);
+export const time = (value) => {
+  if (!Number.isInteger(value) || value < 0 || value >= 1440) {
+    throw new Error(`Invalid minute value: ${value}`);
   }
-
-  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
 };
 
-// Convert HH:MM into 12-hour display format.
-export const display = (t) => {
-  const total = minutes(t);
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-
-  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+export const display = (value) => {
+  const total = minutes(value);
+  const hours = Math.floor(total / 60);
+  return `${hours % 12 || 12}:${String(total % 60).padStart(2, '0')} ${hours >= 12 ? 'PM' : 'AM'}`;
 };
 
-// Generate timetable slots.
+// Split the timetable into normal slots and exact break segments.
+// Break durations are user-defined; they do not need to match the slot interval.
 export const slotsFor = (config) => {
   const start = minutes(config.start);
   const end = minutes(config.end);
@@ -53,59 +44,68 @@ export const slotsFor = (config) => {
   if (!Number.isInteger(step) || step <= 0) {
     throw new Error('Slot interval must be a positive integer.');
   }
-
   if (end <= start) {
     throw new Error('End time must be later than start time.');
   }
 
+  const breaks = (config.breaks || []).map((item) => {
+    const from = minutes(item.start);
+    const to = minutes(item.end);
+    if (to <= from) throw new Error('Break end time must be later than its start time.');
+    if (from < start || to > end) throw new Error('Breaks must fall within the timetable start and end times.');
+    return { ...item, from, to };
+  });
+
+  const boundaries = new Set([start, end]);
+  for (let current = start + step; current < end; current += step) boundaries.add(current);
+  breaks.forEach((item) => {
+    boundaries.add(item.from);
+    boundaries.add(item.to);
+  });
+
+  const sorted = [...boundaries].sort((a, b) => a - b);
   const slots = [];
 
-  for (let current = start; current < end; current += step) {
-    const slotEnd = Math.min(current + step, end);
-
+  for (let index = 0; index < sorted.length - 1; index += 1) {
+    const from = sorted[index];
+    const to = sorted[index + 1];
+    const breakItem = breaks.find((item) => from >= item.from && to <= item.to);
     slots.push({
-      start: time(current),
-      end: time(slotEnd),
-      from: current,
-      to: slotEnd
+      start: time(from),
+      end: time(to),
+      from,
+      to,
+      isBreak: Boolean(breakItem),
+      breakId: breakItem?.id || null,
+      breakLabel: breakItem ? `${display(breakItem.start)} – ${display(breakItem.end)}` : ''
     });
   }
-
   return slots;
 };
 
-// Identify overlapping activities.
 export const conflictsFor = (activities, activity, ignoreId) => {
   const start = minutes(activity.start);
   const end = minutes(activity.end);
-
-  if (end <= start) {
-    throw new Error('Activity end time must be later than start time.');
-  }
-
+  if (end <= start) throw new Error('Activity end time must be later than start time.');
   if (!Array.isArray(activity.days) || activity.days.length === 0) {
     throw new Error('At least one activity day is required.');
   }
 
   return activities
-    .filter(existing =>
+    .filter((existing) =>
       existing.id !== ignoreId &&
       activity.days.includes(existing.day) &&
       start < minutes(existing.end) &&
       end > minutes(existing.start)
     )
-    .map(existing => ({
+    .map((existing) => ({
       ...existing,
       overlapStart: time(Math.max(start, minutes(existing.start))),
       overlapEnd: time(Math.min(end, minutes(existing.end)))
     }));
 };
 
-// Generate unique IDs.
 export const uid = () => {
-  if (globalThis.crypto?.randomUUID) {
-    return globalThis.crypto.randomUUID();
-  }
-
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 };

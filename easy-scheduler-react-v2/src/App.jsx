@@ -129,6 +129,8 @@ function App() {
   const [categoryColor, setCategoryColor] = useState('#64748b');
   const [showSetup, setShowSetup] = useState(true);
   const [toast, setToast] = useState('');
+  const [breakStart, setBreakStart] = useState('12:30');
+  const [breakEnd, setBreakEnd] = useState('13:15');
 
   useEffect(() => {
     try {
@@ -142,7 +144,7 @@ function App() {
           value: {
             ...createInitialState(),
             ...parsedState,
-            config: { ...DEFAULT_CONFIG, ...parsedState.config },
+            config: { ...DEFAULT_CONFIG, ...parsedState.config, breaks: parsedState.config?.breaks || [] },
           },
         });
       }
@@ -211,6 +213,17 @@ function App() {
       return;
     }
 
+    const overlapsBreak = (state.config.breaks || []).some((item) =>
+      form.days.some((selectedDay) => selectedDay) &&
+      minutes(form.start) < minutes(item.end) &&
+      minutes(form.end) > minutes(item.start)
+    );
+
+    if (overlapsBreak) {
+      notify('This activity overlaps a configured break. Change its time or adjust the break.');
+      return;
+    }
+
     const conflicts = conflictsFor(state.activities, form, editing?.id);
 
     if (conflicts.length) {
@@ -256,146 +269,148 @@ function App() {
     ) / 60;
 
   const exportExcel = async () => {
-    const XLSX = await import('xlsx');
-    const rows = [
-      ['Time', ...visibleDays],
-      ...slots.map((slot) => [
-        `${slot.start}–${slot.end}`,
-        ...visibleDays.map((visibleDay) => {
-          const activity = state.activities.find(
-            (item) =>
+    try {
+      const XLSX = await import('xlsx-js-style');
+      const rows = [
+        ['TIME', ...visibleDays],
+        ...slots.map((slot) => {
+          const row = [`${display(slot.start)} – ${display(slot.end)}`];
+          visibleDays.forEach((visibleDay) => {
+            if (slot.isBreak) {
+              row.push(`BREAK\\n${slot.breakLabel}`);
+              return;
+            }
+            const activity = state.activities.find((item) =>
               item.day === visibleDay &&
               minutes(item.start) < slot.to &&
-              minutes(item.end) > slot.from,
-          );
+              minutes(item.end) > slot.from
+            );
+            const category = activity && state.categories.find((item) => item.id === activity.categoryId);
+            row.push(activity ? [
+              activity.title,
+              `${display(activity.start)} – ${display(activity.end)}`,
+              activity.badge || category?.name || '',
+              activity.location || '',
+              activity.notes || ''
+            ].filter(Boolean).join('\\n') : '');
+          });
+          return row;
+        })
+      ];
 
-          return activity
-            ? `${activity.title}${activity.location ? ` · ${activity.location}` : ''}`
-            : 'Free';
-        }),
-      ]),
-    ];
-    const workbook = XLSX.utils.book_new();
+      const worksheet = XLSX.utils.aoa_to_sheet(rows);
+      worksheet['!cols'] = [{ wch: 23 }, ...visibleDays.map(() => ({ wch: 28 }))];
+      worksheet['!rows'] = rows.map((_, index) => ({ hpt: index === 0 ? 26 : 68 }));
+      const range = XLSX.utils.decode_range(worksheet['!ref']);
+      for (let r = range.s.r; r <= range.e.r; r++) {
+        for (let c = range.s.c; c <= range.e.c; c++) {
+          const address = XLSX.utils.encode_cell({ r, c });
+          if (!worksheet[address]) continue;
+          worksheet[address].s = {
+            font: { name: 'Arial', sz: r === 0 ? 11 : 10, bold: r === 0 || c === 0 },
+            alignment: { vertical: 'center', horizontal: c === 0 || r === 0 ? 'center' : 'left', wrapText: true },
+            border: {
+              top: { style: 'thin', color: { rgb: 'DCE4EC' } },
+              bottom: { style: 'thin', color: { rgb: 'DCE4EC' } },
+              left: { style: 'thin', color: { rgb: 'DCE4EC' } },
+              right: { style: 'thin', color: { rgb: 'DCE4EC' } }
+            },
+            fill: { fgColor: { rgb: r === 0 ? '1E293B' : c === 0 ? 'F1F5F9' : 'FFFFFF' } },
+            ...(r === 0 ? { font: { name: 'Arial', sz: 11, bold: true, color: { rgb: 'FFFFFF' } } } : {})
+          };
+          if (r > 0 && c > 0 && !slots[r - 1]?.isBreak) {
+            const slot = slots[r - 1];
+            const activity = state.activities.find((item) =>
+              item.day === visibleDays[c - 1] &&
+              minutes(item.start) < slot.to && minutes(item.end) > slot.from
+            );
+            if (activity) {
+              const cat = state.categories.find((item) => item.id === activity.categoryId);
+              const color = (cat?.color || '#E7F4F8').replace('#', '').toUpperCase();
+              worksheet[address].s.fill = { fgColor: { rgb: color } };
+              worksheet[address].s.font = { name: 'Arial', sz: 10, bold: true, color: { rgb: '172033' } };
+            }
+          }
+          if (r > 0 && c > 0 && slots[r - 1]?.isBreak) {
+            worksheet[address].s.fill = { fgColor: { rgb: 'FFF4D6' } };
+            worksheet[address].s.font = { name: 'Arial', sz: 10, bold: true, color: { rgb: '8A5A00' } };
+          }
+        }
+      }
+      worksheet['!freeze'] = { xSplit: 1, ySplit: 1 };
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Timetable');
+      XLSX.writeFile(workbook, 'Easy-Scheduler.xlsx');
+    } catch (error) {
+      console.error('Excel export failed:', error);
+      notify('Unable to export Excel workbook.');
+    }
+  };
 
-    XLSX.utils.book_append_sheet(
-      workbook,
-      XLSX.utils.aoa_to_sheet(rows),
-      'Timetable',
-    );
-    XLSX.writeFile(workbook, 'Easy-Scheduler.xlsx');
+  const captureSchedule = async () => {
+    const html2canvas = (await import('html2canvas')).default;
+    const element = document.getElementById('schedule-capture');
+    if (!element) throw new Error('Schedule element not found.');
+
+    element.classList.add('export-capture');
+    try {
+      return await html2canvas(element, {
+        scale: 2,
+        backgroundColor: '#ffffff',
+        useCORS: true,
+        logging: false,
+        width: element.scrollWidth,
+        height: element.scrollHeight,
+        windowWidth: Math.max(document.documentElement.clientWidth, element.scrollWidth),
+        windowHeight: Math.max(document.documentElement.clientHeight, element.scrollHeight)
+      });
+    } finally {
+      element.classList.remove('export-capture');
+    }
   };
 
   const exportPDF = async () => {
-    const { jsPDF } = await import('jspdf');
-    const pdf = new jsPDF({
-      orientation: 'landscape',
-      unit: 'mm',
-      format: 'a4',
-    });
-    const pageWidth = pdf.internal.pageSize.getWidth();
-    const pageHeight = pdf.internal.pageSize.getHeight();
+    try {
+      const { jsPDF } = await import('jspdf');
+      const canvas = await captureSchedule();
+      const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
+      const margin = 8;
+      const pageWidth = pdf.internal.pageSize.getWidth() - margin * 2;
+      const pageHeight = pdf.internal.pageSize.getHeight() - margin * 2;
+      const sliceHeight = Math.floor(canvas.width * pageHeight / pageWidth);
+      let y = 0;
+      let page = 0;
 
-    pdf.setFontSize(18);
-    pdf.text(state.title, 10, 13);
-    pdf.setFontSize(9);
-    pdf.text(state.subtitle, 10, 19);
-
-    const left = 10;
-    const top = 26;
-    const timeWidth = 25;
-    const columnWidth =
-      (pageWidth - 20 - timeWidth) / Math.max(visibleDays.length, 1);
-    const rowHeight = Math.min(
-      12,
-      Math.max(6, 150 / Math.max(slots.length, 1)),
-    );
-
-    pdf.setFillColor(30, 41, 59);
-    pdf.rect(left, top, timeWidth + columnWidth * visibleDays.length, 8, 'F');
-    pdf.setTextColor(255);
-    pdf.text('TIME', left + 2, top + 5.5);
-
-    visibleDays.forEach((visibleDay, index) => {
-      pdf.text(
-        visibleDay.slice(0, 3).toUpperCase(),
-        left + timeWidth + index * columnWidth + columnWidth / 2,
-        top + 5.5,
-        { align: 'center' },
-      );
-    });
-
-    slots.forEach((slot, slotIndex) => {
-      let y = top + 8 + slotIndex * rowHeight;
-
-      if (y + rowHeight > pageHeight - 12) {
-        pdf.addPage();
-        y = 15;
+      while (y < canvas.height) {
+        if (page > 0) pdf.addPage();
+        const height = Math.min(sliceHeight, canvas.height - y);
+        const part = document.createElement('canvas');
+        part.width = canvas.width;
+        part.height = height;
+        part.getContext('2d').drawImage(canvas, 0, y, canvas.width, height, 0, 0, canvas.width, height);
+        const image = part.toDataURL('image/png');
+        pdf.addImage(image, 'PNG', margin, margin, pageWidth, pageWidth * height / canvas.width);
+        y += height;
+        page += 1;
       }
-
-      pdf.setTextColor(30, 41, 59);
-      pdf.setFillColor(241, 245, 249);
-      pdf.rect(left, y, timeWidth, rowHeight, 'FD');
-      pdf.setFontSize(7);
-      pdf.text(`${slot.start}-${slot.end}`, left + 1, y + rowHeight / 2 + 1);
-
-      visibleDays.forEach((visibleDay, dayIndex) => {
-        const x = left + timeWidth + dayIndex * columnWidth;
-        const activity = state.activities.find(
-          (item) =>
-            item.day === visibleDay &&
-            minutes(item.start) < slot.to &&
-            minutes(item.end) > slot.from,
-        );
-
-        pdf.setFillColor(255);
-        pdf.rect(x, y, columnWidth, rowHeight, 'FD');
-
-        if (activity) {
-          const category = state.categories.find(
-            (item) => item.id === activity.categoryId,
-          );
-          const hexColor = (category?.color || '#cbd5e1').replace('#', '');
-          const rgb = [0, 2, 4].map((offset) =>
-            parseInt(hexColor.slice(offset, offset + 2), 16),
-          );
-
-          pdf.setFillColor(...rgb);
-          pdf.roundedRect(
-            x + 0.5,
-            y + 0.5,
-            columnWidth - 1,
-            rowHeight - 1,
-            1,
-            1,
-            'F',
-          );
-          pdf.setTextColor(20, 30, 45);
-          pdf.text(activity.title.slice(0, 25), x + 1, y + rowHeight / 2 + 1);
-        }
-      });
-    });
-
-    pdf.save('Easy-Scheduler.pdf');
+      pdf.save('Easy-Scheduler.pdf');
+    } catch (error) {
+      console.error('PDF export failed:', error);
+      notify('Unable to export PDF.');
+    }
   };
 
   const exportPNG = async () => {
-    const html2canvas = (await import('html2canvas')).default;
-    const element = document.getElementById('schedule-capture');
-
-    if (!element) {
-      notify('Schedule element not found.');
-      return;
+    try {
+      const canvas = await captureSchedule();
+      const link = document.createElement('a');
+      link.download = 'Easy-Scheduler.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    } catch (error) {
+      console.error('PNG export failed:', error);
+      notify('Unable to export PNG.');
     }
-
-    const canvas = await html2canvas(element, {
-      scale: 2,
-      backgroundColor: '#fff',
-    });
-    const link = document.createElement('a');
-
-    link.download = 'Easy-Scheduler.png';
-    link.href = canvas.toDataURL('image/png');
-    link.click();
   };
 
   const exportJSON = () => {
@@ -598,6 +613,35 @@ function App() {
             ))}
           </div>
 
+          <div className="break-editor">
+            <h3>Daily breaks</h3>
+            <p className="muted">Add lunch, tea or other breaks. Set any duration by choosing its start and end time.</p>
+            <div className="break-add">
+              <label>Start <input type="time" value={breakStart} onChange={(event) => setBreakStart(event.target.value)} /></label>
+              <label>End <input type="time" value={breakEnd} onChange={(event) => setBreakEnd(event.target.value)} /></label>
+              <button className="primary" onClick={() => {
+                try {
+                  const from = minutes(breakStart);
+                  const to = minutes(breakEnd);
+                  if (to <= from) throw new Error('Break end must be later than start.');
+                  const overlaps = (state.config.breaks || []).some((item) => from < minutes(item.end) && to > minutes(item.start));
+                  if (overlaps) throw new Error('This break overlaps an existing break.');
+                  dispatch({ type: 'config', patch: { breaks: [...(state.config.breaks || []), { id: uid(), start: breakStart, end: breakEnd }] } });
+                  notify('Break added.');
+                } catch (error) { notify(error.message); }
+              }}>Add break</button>
+            </div>
+            <div className="break-list">
+              {(state.config.breaks || []).map((item) => (
+                <div className="break-chip" key={item.id}>
+                  <span>{display(item.start)} – {display(item.end)} ({minutes(item.end) - minutes(item.start)} min)</span>
+                  <button aria-label="Remove break" onClick={() => dispatch({ type: 'config', patch: { breaks: state.config.breaks.filter((b) => b.id !== item.id) } })}>Remove</button>
+                </div>
+              ))}
+              {!(state.config.breaks || []).length && <span className="muted">No breaks configured.</span>}
+            </div>
+          </div>
+
           <div className="category-editor">
             <h3>
               <Palette /> Subject categories &amp; colours
@@ -717,15 +761,15 @@ function App() {
               </thead>
               <tbody>
                 {slots.map((slot) => (
-                  <tr key={slot.start}>
+                  <tr key={slot.start} className={slot.isBreak ? 'break-row' : ''}>
                     <th className="time-col">
                       <b>
-                        {display(slot.start)} – {display(slot.end)}
+                        {slot.isBreak ? 'BREAK' : `${display(slot.start)} – ${display(slot.end)}`}
                       </b>
                       <small>{slot.to - slot.from} min</small>
                     </th>
                     {visibleDays.map((visibleDay) => {
-                      const activity = filtered.find(
+                      const activity = slot.isBreak ? null : filtered.find(
                         (item) =>
                           item.day === visibleDay &&
                           minutes(item.start) < slot.to &&
@@ -738,7 +782,9 @@ function App() {
 
                       return (
                         <td key={visibleDay}>
-                          {activity ? (
+                          {slot.isBreak ? (
+                            <div className="break-card">Break · {slot.breakLabel}</div>
+                          ) : activity ? (
                             <button
                               className="activity-card"
                               style={{
@@ -794,7 +840,7 @@ function App() {
               ))}
             </div>
             {slots.map((slot) => {
-              const activity = filtered.find(
+              const activity = slot.isBreak ? null : filtered.find(
                 (item) =>
                   item.day === day &&
                   minutes(item.start) < slot.to &&
@@ -804,9 +850,11 @@ function App() {
               return (
                 <div className="day-row" key={slot.start}>
                   <time>
-                    {display(slot.start)}–{display(slot.end)}
+                    {slot.isBreak ? 'BREAK' : `${display(slot.start)}–${display(slot.end)}`}
                   </time>
-                  {activity ? (
+                  {slot.isBreak ? (
+                    <div className="break-card">Break · {slot.breakLabel}</div>
+                  ) : activity ? (
                     <button
                       className="activity-card"
                       style={{
