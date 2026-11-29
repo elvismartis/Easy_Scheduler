@@ -450,7 +450,6 @@ function App() {
           <CalendarDays />
           <div>
             <b>Easy Scheduler</b>
-            <small>Academic Timetable &amp; Smart Slot Planner · React v2</small>
           </div>
         </div>
 
@@ -1035,7 +1034,7 @@ function App() {
 
       {toast && <div className="toast">{toast}</div>}
       <footer>
-        Easy Scheduler · React v2 · Your timetable stays in this browser.
+        Easy Scheduler: Your timetable stays in this browser.
       </footer>
     </div>
   );

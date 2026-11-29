@@ -11,9 +11,9 @@ export const DAYS = [
 
 export const DEFAULT_CONFIG = {
   activeDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-  start: '08:30',
-  end: '17:30',
-  interval: 60
+  start: '00:00',
+  end: '23:59',
+  interval: 30
 };
 
 // Validate and convert HH:MM into minutes after midnight.
